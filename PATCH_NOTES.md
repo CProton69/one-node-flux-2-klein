@@ -1,8 +1,41 @@
-# Local patch: resizable node + un-clippable Generate/Stop row
+# Local patches
 
-**Applied:** 2026-06-20
-**File patched:** `web/one_node_flux_2_klein.js`
+**File patched:** `web/one_node_flux_2_klein.js` (+ `workflows/edit_workflow.json`)
 **Backup of patched version:** `web/one_node_flux_2_klein.js.patched-backup`
+
+---
+
+## Patch 2 (2026-06-20): more image uploads — Edit (4 refs) + IDEO4 (4 refs)
+
+**Edit mode — 4 reference-image slots (was 2).**
+- `workflows/edit_workflow.json`: added img3 (`FK:393/363/332/333/331`) and img4
+  (`FK:493/463/432/433/431`) node chains (LoadImage → ImageScaleToTotalPixels →
+  VAEEncode → ReferenceLatent pos/neg), mirroring img2. Chain stacks 1→2→3→4.
+- `web/one_node_flux_2_klein.js`:
+  - WF id-map: added `loadImage3/4`, `scaleImg3/4`, `vaeEnc3/4`, `refPos3/4`,
+    `refNeg3/4`.
+  - State: `image3Name`/`image4Name` in defaults, persist, generate-meta, and
+    gallery-meta restore.
+  - UI: `dims3Lbl`/`dims4Lbl`, `img3Card`/`img4Card` via `_mkImgCard`,
+    `imgSlotsRow` now wraps (`flexWrap:wrap`) to fit 4 slots; `_refreshAllDims()`
+    replaces the hard-coded 2-label refresh; `_useSizeSource` accepts img3/img4.
+  - Paste menu: "Image 3"/"Image 4" entries.
+  - Submit: replaced the binary `hasImg2` block with a **dynamic chain** — stacks
+    all present images in order, rewires each ref's `conditioning` to the prior
+    present ref (handles gaps like img1+img3), deletes absent image nodes, and
+    points the sampler at the tail. Size-source rewire generalized to img3/img4.
+
+**IDEO4 — up to 4 reference images (was 1).** JS only; no template change.
+- State: `ideoImage2/3/4` in defaults + persist.
+- UI: `ideoImgPanel` now renders 4 `ImgSlot`s in a wrapping row.
+- Submit: the refiner (`ln`/gemma4) reads only ONE image, so present images are
+  **stitched into a single composite** with core `ImageStitch`
+  (`comfy_extras/nodes_images.py`): 2=side-by-side, 3=two-over-one, 4=2×2 grid.
+  Composite feeds `ID4:refiner.image`; the steering prompt is pluralized.
+
+---
+
+## Patch 1 (2026-06-20): resizable node + un-clippable Generate/Stop row
 
 ## Problem
 1. The node was hard-locked to a fixed size: `resizable=false`, and `onResize`

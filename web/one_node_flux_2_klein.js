@@ -28,15 +28,25 @@ const WF = {
   // EDIT-only nodes
   loadImage1:   "FK:91",    // LoadImage Image 1
   loadImage2:   "FK:88",    // LoadImage Image 2
+  loadImage3:   "FK:393",   // LoadImage Image 3
+  loadImage4:   "FK:493",   // LoadImage Image 4
   scaleImg1:    "FK:163",   // ImageScaleToTotalPixels Image 1
   scaleImg2:    "FK:163b",  // ImageScaleToTotalPixels Image 2
+  scaleImg3:    "FK:363",   // ImageScaleToTotalPixels Image 3
+  scaleImg4:    "FK:463",   // ImageScaleToTotalPixels Image 4
   getSize:      "FK:167",   // GetImageSize (feeds width/height to EmptyFlux2LatentImage)
   vaeEnc1:      "FK:132",   // VAEEncode Image 1
   vaeEnc2:      "FK:232",   // VAEEncode Image 2
+  vaeEnc3:      "FK:332",   // VAEEncode Image 3
+  vaeEnc4:      "FK:432",   // VAEEncode Image 4
   refPos1:      "FK:133",   // ReferenceLatent positive img1
   refNeg1:      "FK:131",   // ReferenceLatent negative img1
   refPos2:      "FK:233",   // ReferenceLatent positive img2
   refNeg2:      "FK:231",   // ReferenceLatent negative img2
+  refPos3:      "FK:333",   // ReferenceLatent positive img3
+  refNeg3:      "FK:331",   // ReferenceLatent negative img3
+  refPos4:      "FK:433",   // ReferenceLatent positive img4
+  refNeg4:      "FK:431",   // ReferenceLatent negative img4
 };
 
 const LS_KEY = "one_node_flux_klein_state";
@@ -573,6 +583,8 @@ app.registerExtension({
           // Images
           image1Name:   saved.image1Name||null,
           image2Name:   saved.image2Name||null,
+          image3Name:   saved.image3Name||null,
+          image4Name:   saved.image4Name||null,
           fsTarget:     saved.fsTarget||null,   // faceswap: image to swap face IN
           fsSource:     saved.fsSource||null,   // faceswap: image whose face to use
           fsLora:       saved.fsLora||"",       // faceswap: LoRA filename
@@ -587,6 +599,9 @@ app.registerExtension({
           promptIdeo:   saved.promptIdeo!==undefined?saved.promptIdeo:(saved.pill==="ideogram4"?saved.prompt||"":""),
           ideoQuality:  saved.ideoQuality||"Default (20)",
           ideoImage:    saved.ideoImage||null,   // IDEO4: optional reference image (gemma4 vision → JSON)
+          ideoImage2:   saved.ideoImage2||null,  // IDEO4: extra reference images, stitched into one composite
+          ideoImage3:   saved.ideoImage3||null,
+          ideoImage4:   saved.ideoImage4||null,
           // LoRAs
           userLoras:    saved.userLoras||[{name:"",strength:1.0},{name:"",strength:1.0},{name:"",strength:1.0}],
           // Generation state
@@ -619,11 +634,13 @@ app.registerExtension({
           randomizeSeed:S.randomizeSeed, seed:S.seed,
           advancedUI:S.advancedUI, steps:S.steps, cfg:S.cfg, sampler:S.sampler, scheduler:S.scheduler, denoise:S.denoise,
           image1Name:S.image1Name, image2Name:S.image2Name,
+          image3Name:S.image3Name, image4Name:S.image4Name,
           fsTarget:S.fsTarget, fsSource:S.fsSource, fsLora:S.fsLora, fsResizeLonger:S.fsResizeLonger, bgRemovalModel:S.bgRemovalModel,
           prompt:S.prompt, promptT2i:S.promptT2i, promptEdit:S.promptEdit,
           promptPaint:S.promptPaint, promptFs:S.promptFs, promptI2i:S.promptI2i,
           i2iImage:S.i2iImage, i2iDenoise:S.i2iDenoise, i2iResizeLonger:S.i2iResizeLonger,
           promptIdeo:S.promptIdeo, ideoQuality:S.ideoQuality, ideoImage:S.ideoImage,
+          ideoImage2:S.ideoImage2, ideoImage3:S.ideoImage3, ideoImage4:S.ideoImage4,
           userLoras:S.userLoras, soundEnabled, extLoaders:S.extLoaders,
         });
       };
@@ -1667,7 +1684,7 @@ app.registerExtension({
 
       // ── IMAGE SLOTS (EDIT mode) ───────────────────────────────────────────
       const editPanel=mk("div",{display:"flex",flexDirection:"column",gap:"6px"});
-      const imgSlotsRow=mk("div",{display:"flex",gap:"10px",alignItems:"flex-start"});
+      const imgSlotsRow=mk("div",{display:"flex",gap:"10px",rowGap:"8px",alignItems:"flex-start",flexWrap:"wrap",justifyContent:"center"});
 
       // Track which image is the "use size" source: null | "img1" | "img2"
       // When set, that image's dimensions drive EmptyFlux2LatentImage instead of manual size
@@ -1732,13 +1749,16 @@ app.registerExtension({
           _useSizeSource=(_useSizeSource===slotKey)?null:slotKey;
           S.useSizeFromImage1=_useSizeSource==="img1";
           persist();updateSizeControls();
-          dims1Lbl._refresh();dims2Lbl._refresh();
+          _refreshAllDims();
         };
         return el;
       };
 
       const dims1Lbl=_mkDimsLbl("img1");
       const dims2Lbl=_mkDimsLbl("img2");
+      const dims3Lbl=_mkDimsLbl("img3");
+      const dims4Lbl=_mkDimsLbl("img4");
+      function _refreshAllDims(){ dims1Lbl._refresh();dims2Lbl._refresh();dims3Lbl._refresh();dims4Lbl._refresh(); }
 
       // Image card builder
       const _mkImgCard=(labelTxt,optional,onFile,dimsLbl)=>{
@@ -1769,6 +1789,21 @@ app.registerExtension({
         dims2Lbl
       );
       // Image 2 is always visible — optional but always shown
+
+      const {card:img3Card,slot:img3Slot}=_mkImgCard("Image 3",true,
+        name=>{
+          S.image3Name=name;persist();
+          if(!name&&_useSizeSource==="img3"){ _useSizeSource=null;dims3Lbl._refresh(); }
+        },
+        dims3Lbl
+      );
+      const {card:img4Card,slot:img4Slot}=_mkImgCard("Image 4",true,
+        name=>{
+          S.image4Name=name;persist();
+          if(!name&&_useSizeSource==="img4"){ _useSizeSource=null;dims4Lbl._refresh(); }
+        },
+        dims4Lbl
+      );
 
       // Swap button between Edit image slots — marginTop aligns it to center of the 88px slot
       const _editSwapBtn=mk("button",{
@@ -1801,12 +1836,14 @@ app.registerExtension({
       };
 
       const sizeFromImg1Note=mk("div",{fontSize:"8px",color:LIME,display:"none",marginTop:"0"});
-      imgSlotsRow.append(img1Card,_editSwapBtn,img2Card);
+      imgSlotsRow.append(img1Card,_editSwapBtn,img2Card,img3Card,img4Card);
       editPanel.append(imgSlotsRow,sizeFromImg1Note);
 
       // Restore saved images
       if(S.image1Name) img1Slot._restorePreview(S.image1Name);
       if(S.image2Name) img2Slot._restorePreview(S.image2Name);
+      if(S.image3Name) img3Slot._restorePreview(S.image3Name);
+      if(S.image4Name) img4Slot._restorePreview(S.image4Name);
 
       // ── INPAINT PANEL (placeholder) ───────────────────────────────────────
       // ── PAINT PANEL ──────────────────────────────────────────────────────
@@ -5855,19 +5892,26 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
       // text-to-image gen. No native Ideogram4 img2img exists — this is image→prompt.
       const ideoImgPanel=mk("div",{display:"none",flexDirection:"column",gap:"4px"});
       const _ideoImgLabelRow=mk("div",{display:"flex",alignItems:"center",gap:"6px"});
-      _ideoImgLabelRow.appendChild(cap("Reference Image"));
+      _ideoImgLabelRow.appendChild(cap("Reference Images"));
       ideoImgPanel.appendChild(_ideoImgLabelRow);
-      const ideoImgSlotCard=mk("div",{display:"flex",flexDirection:"column",gap:"3px",alignItems:"center"});
-      const ideoImgSlot=ImgSlot(true,(name)=>{
-        S.ideoImage=name||null;
-        if(name){ ideoImgSlot.el.style.borderColor=""; }
-        persist();
+      // Up to 4 images. The refiner's vision input reads a single image, so at submit
+      // these are stitched into one composite (see IDEO4 patching) for gemma4 to describe.
+      const ideoImgRow=mk("div",{display:"flex",gap:"8px",rowGap:"8px",flexWrap:"wrap",justifyContent:"center"});
+      const _ideoKeys=["ideoImage","ideoImage2","ideoImage3","ideoImage4"];
+      const ideoImgSlots=_ideoKeys.map((key)=>{
+        const slot=ImgSlot(true,(name)=>{
+          S[key]=name||null;
+          if(name){ slot.el.style.borderColor=""; }
+          persist();
+        });
+        ideoImgRow.appendChild(slot.el);
+        if(S[key]) slot._restorePreview(S[key]);
+        return slot;
       });
-      const ideoImgHint=mk("div",{fontSize:"8px",color:C.muted,textAlign:"center",lineHeight:"1.4",maxWidth:"96px"});
-      tx(ideoImgHint,"gemma4 describes it into the prompt");
-      ideoImgSlotCard.append(ideoImgSlot.el,ideoImgHint);
-      ideoImgPanel.appendChild(ideoImgSlotCard);
-      if(S.ideoImage) ideoImgSlot._restorePreview(S.ideoImage);
+      ideoImgPanel.appendChild(ideoImgRow);
+      const ideoImgHint=mk("div",{fontSize:"8px",color:C.muted,textAlign:"center",lineHeight:"1.4"});
+      tx(ideoImgHint,"gemma4 describes them into the prompt");
+      ideoImgPanel.appendChild(ideoImgHint);
 
       // ── Ideogram4 Quality selector (only visible in IDEO4 mode) ──────────
       const ideoQualitySect=mk("div",{display:"none",flexDirection:"column",gap:"4px"});
@@ -6038,6 +6082,8 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
         _mkPUSection("Edit"),
         _mkPUItem("Image 1","①",()=>_puUpload(n=>{setPill("edit");S.image1Name=n;img1Slot._restorePreview(n);updateSizeControls();persist();})),
         _mkPUItem("Image 2","②",()=>_puUpload(n=>{setPill("edit");S.image2Name=n;img2Slot._restorePreview(n);updateSizeControls();persist();})),
+        _mkPUItem("Image 3","③",()=>_puUpload(n=>{setPill("edit");S.image3Name=n;img3Slot._restorePreview(n);updateSizeControls();persist();})),
+        _mkPUItem("Image 4","④",()=>_puUpload(n=>{setPill("edit");S.image4Name=n;img4Slot._restorePreview(n);updateSizeControls();persist();})),
         _mkPUDivider(),
         _mkPUSection("Paint"),
         _mkPUItem("Paint slot","✏",()=>_puUpload(n=>{setPill("inpaint");_paintSlot._restorePreview(n);_maskName=null;_opMaskName=null;_maskSavedData=null;_maskSavedW=0;_maskSavedH=0;const sub=_inpaintBtn.querySelectorAll("div")[1];if(sub)tx(sub,"Paint mask over image");persist();})),
@@ -7461,6 +7507,8 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
           image1:activePill==="i2i"?(S.i2iImage||null):(_isPaintSnap?(_paintSlot.name||null):(_isFaceswapSnap?(S.fsTarget||null):(activePill==="edit"?(S.image1Name||null):null))),
           i2iDenoise:activePill==="i2i"?S.i2iDenoise:undefined,
           image2:(_isFaceswapSnap?(S.fsSource||null):(activePill==="edit"?(S.image2Name||null):null)),
+          image3:(activePill==="edit"?(S.image3Name||null):null),
+          image4:(activePill==="edit"?(S.image4Name||null):null),
           mask:_isInpaintSnap?(_maskName||null):null,
           outpaintExpand:_isOutpaintSnap?{top:_opTop,right:_opRight,bottom:_opBottom,left:_opLeft}:null,
           useSizeSource:(activePill==="edit")?(_useSizeSource||null):null,
@@ -7600,21 +7648,33 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
         if(activePill==="ideogram4"){
           const idW=getW()||1024, idH=getH()||1024;
           set("ID4:refiner","prompt", _effectivePrompt);
-          // Optional reference image → refiner's vision input. No native Ideogram4
-          // img2img exists, so this is image→prompt: gemma4 sees the image and
-          // compiles it into the Ideogram4 JSON. Wire a LoadImage node dynamically
-          // and steer the refiner prompt so it actually describes the image.
-          if(S.ideoImage){
-            prompt["ID4:loadimage"]={
-              inputs:{image:S.ideoImage},
-              class_type:"LoadImage",
-              _meta:{title:"IDEO4 Reference Image"},
+          // Optional reference image(s) → refiner's vision input. No native Ideogram4
+          // img2img exists, so this is image→prompt: gemma4 sees the image and compiles
+          // it into the Ideogram4 JSON. The refiner reads only ONE image, so multiple
+          // references are stitched into a single composite (core ImageStitch) first.
+          const ideoImgs=[S.ideoImage,S.ideoImage2,S.ideoImage3,S.ideoImage4].filter(Boolean);
+          if(ideoImgs.length){
+            ideoImgs.forEach((name,i)=>{
+              prompt["ID4:img"+i]={inputs:{image:name},class_type:"LoadImage",_meta:{title:"IDEO4 Ref "+(i+1)}};
+            });
+            const _stitch=(a,b,direction,id)=>{
+              prompt[id]={inputs:{image1:a,image2:b,direction,match_image_size:true,spacing_width:0},
+                class_type:"ImageStitch",_meta:{title:"IDEO4 Stitch"}};
+              return [id,0];
             };
-            prompt["ID4:refiner"].inputs.image=["ID4:loadimage",0];
+            const ref=i=>["ID4:img"+i,0];
+            let composite;
+            if(ideoImgs.length===1)      composite=ref(0);
+            else if(ideoImgs.length===2) composite=_stitch(ref(0),ref(1),"right","ID4:st0");
+            else if(ideoImgs.length===3) composite=_stitch(_stitch(ref(0),ref(1),"right","ID4:st0"),ref(2),"down","ID4:st1");
+            else                         composite=_stitch(_stitch(ref(0),ref(1),"right","ID4:st0"),_stitch(ref(2),ref(3),"right","ID4:st1"),"down","ID4:st2");
+            prompt["ID4:refiner"].inputs.image=composite;
             const _idTxt=(_effectivePrompt||"").trim();
+            const _n=ideoImgs.length;
+            const _subj=_n>1?`the ${_n} reference images in the attached composite (arranged in a grid)`:"the attached reference image";
             set("ID4:refiner","prompt", _idTxt
-              ? `Use the attached reference image as the basis for the scene. Recreate its subject, composition, style, lighting and colors faithfully, then apply these changes/additions: ${_idTxt}`
-              : `Describe the attached reference image in vivid detail and compile it into the JSON. Recreate its subject, composition, framing, art style, lighting and color palette as faithfully as possible.`);
+              ? `Use ${_subj} as the basis for the scene. Recreate their subjects, composition, style, lighting and colors faithfully, then apply these changes/additions: ${_idTxt}`
+              : `Describe ${_subj} in vivid detail and compile it into the JSON. Recreate the subjects, composition, framing, art style, lighting and color palette as faithfully as possible.`);
           }
           set("ID4:latent","width", idW); set("ID4:latent","height", idH);
           set("ID4:sched","width", idW); set("ID4:sched","height", idH);
@@ -7917,12 +7977,15 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
             // null     → manual size from dropdown/custom, set latent width/height explicitly
             // effectiveSrc: sketch always uses img1; otherwise only if user explicitly selected a source
             const effectiveSrc=isSketchMode?"img1":(_useSizeSource||null);
+            const _srcName=effectiveSrc==="img1"?img1Name
+              :effectiveSrc?S["image"+effectiveSrc.slice(3)+"Name"]:null;
             if(effectiveSrc==="img1"){
               // Size comes from img1 via GetImageSize (JSON default wiring FK:167→FK:91 already correct)
               set(WF.vaeEnc1,"pixels",[WF.loadImage1,0]); // skip scale, use raw resolution
-            } else if(effectiveSrc==="img2"&&S.image2Name){
-              // Rewire GetImageSize to read img2
-              if(prompt[WF.getSize]) prompt[WF.getSize].inputs.image=[WF.loadImage2,0];
+            } else if(effectiveSrc&&_srcName){
+              // Rewire GetImageSize to read the chosen source image (img2/img3/img4)
+              const loadId=WF["loadImage"+effectiveSrc.slice(3)];
+              if(prompt[WF.getSize]) prompt[WF.getSize].inputs.image=[loadId,0];
               set(WF.vaeEnc1,"pixels",[WF.scaleImg1,0]);
             } else {
               // Manual size — set explicit dimensions on EmptyFlux2LatentImage
@@ -7935,20 +7998,25 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
               set(WF.vaeEnc1,"pixels",[WF.scaleImg1,0]);
             }
 
-            const hasImg2=!isSketchMode&&!!S.image2Name;
-            if(hasImg2){
-              set(WF.loadImage2,"image", S.image2Name);
-              set(WF.sampler,"positive",[WF.refPos2,0]);
-              set(WF.sampler,"negative",[WF.refNeg2,0]);
-            } else {
-              delete prompt[WF.loadImage2];
-              delete prompt[WF.scaleImg2];
-              delete prompt[WF.vaeEnc2];
-              delete prompt[WF.refPos2];
-              delete prompt[WF.refNeg2];
-              set(WF.sampler,"positive",[WF.refPos1,0]);
-              set(WF.sampler,"negative",[WF.refNeg1,0]);
+            // Reference-latent chain: stack every present image (img1 always; 2-4 optional,
+            // none in sketch). Each present ref's conditioning is wired to the previous
+            // present ref so gaps (e.g. img1+img3 only) still chain correctly; the sampler
+            // reads the tail. Absent images have their nodes removed from the prompt.
+            const present=[1];
+            if(!isSketchMode) [2,3,4].forEach(i=>{ if(S["image"+i+"Name"]) present.push(i); });
+            let prevPos=WF.refPos1, prevNeg=WF.refNeg1;
+            for(const i of present.slice(1)){
+              set(WF["loadImage"+i],"image", S["image"+i+"Name"]);
+              prompt[WF["refPos"+i]].inputs.conditioning=[prevPos,0];
+              prompt[WF["refNeg"+i]].inputs.conditioning=[prevNeg,0];
+              prevPos=WF["refPos"+i]; prevNeg=WF["refNeg"+i];
             }
+            [2,3,4].forEach(i=>{
+              if(!present.includes(i))
+                ["loadImage","scaleImg","vaeEnc","refPos","refNeg"].forEach(p=>delete prompt[WF[p+i]]);
+            });
+            set(WF.sampler,"positive",[prevPos,0]);
+            set(WF.sampler,"negative",[prevNeg,0]);
           }
         }
 
@@ -8582,6 +8650,10 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
             else { S.image1Name=null; img1Slot._restorePreview(null); }
             if(meta.image2){ const n=await _ri(meta.image2); if(n){S.image2Name=n;img2Slot._restorePreview(n);} }
             else { S.image2Name=null; img2Slot._restorePreview(null); }
+            if(meta.image3){ const n=await _ri(meta.image3); if(n){S.image3Name=n;img3Slot._restorePreview(n);} }
+            else { S.image3Name=null; img3Slot._restorePreview(null); }
+            if(meta.image4){ const n=await _ri(meta.image4); if(n){S.image4Name=n;img4Slot._restorePreview(n);} }
+            else { S.image4Name=null; img4Slot._restorePreview(null); }
             if(meta.useSizeSource!==undefined){
               _useSizeSource=meta.useSizeSource||null; S.useSizeFromImage1=_useSizeSource==="img1";
               dims1Lbl._refresh(); dims2Lbl._refresh();
