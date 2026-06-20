@@ -42,6 +42,13 @@ const WF = {
 const LS_KEY = "one_node_flux_klein_state";
 const DEFAULT_NEG_PROMPT = "low quality, deformed, blurry, watermark, ugly, bad anatomy, disfigured, mutated, extra limbs, poorly drawn face, bad proportions, gross proportions, jpeg artifacts, overexposed, underexposed";
 const DEFAULT_FACESWAP_PROMPT = "Replace the head in image 1 with the head from image 2, adapting the facial features to match the artistic style, focus, and environmental lighting of the image 1.";
+// Ideogram 4 quality presets — drive the Ideogram4Scheduler (steps/mu/std).
+// Values from the official V4 preset table (Default/Quality/Turbo).
+const IDEO_QUALITY = {
+  "Default (20)": { steps: 20, mu: 0.0, std: 1.75 },
+  "Quality (48)": { steps: 48, mu: 0.0, std: 1.5 },
+  "Turbo (12)":   { steps: 12, mu: 0.5, std: 1.75 },
+};
 
 // ── Resolution presets (Flux-friendly, divisible by 16) ──────────────────────
 const RES_PRESETS = [
@@ -477,7 +484,7 @@ app.registerExtension({
 
 
     nodeType.prototype.onNodeCreated=function(){
-      this.color=C.bg0;this.bgcolor=C.bg0;this.resizable=false;
+      this.color=C.bg0;this.bgcolor=C.bg0;this.resizable=true;
       this.outputs=[];
       if(this.widgets)this.widgets=[];
 
@@ -492,12 +499,16 @@ app.registerExtension({
         _activeShowError=cached.fns.showError;
         _activeSetStage=cached.fns.setStage;
         _activePromptIdRef=cached.fns.getPromptId;
+        this._fkRoot=cached.root;
+        this._fkFitUi=cached.fns.fitUi;
         this.addDOMWidget("fk_ui","div",cached.root,{
           getValue(){return null;},setValue(){},serialize:false,
           computeSize(){const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
         });
-        this.setSize([NODE_W,NODE_H]);
+        const _slotHCached=(this.inputs||[]).length*(LiteGraph.NODE_SLOT_HEIGHT||20);
+        this.setSize([NODE_W,NODE_H+_slotHCached]);
         requestAnimationFrame(()=>{
+          try{ if(this._fkFitUi) this._fkFitUi(); this.setDirtyCanvas(true,true); }catch(e){}
           let el=cached.root;
           for(let i=0;i<6;i++){ el=el?.parentElement; if(!el)break; el.querySelectorAll("[class*='bg-node-component-surface']").forEach(b=>b.style.display="none"); }
         });
@@ -506,10 +517,20 @@ app.registerExtension({
       this._buildUI();
     };
 
-    nodeType.prototype.onResize=function(){
+    nodeType.prototype.onResize=function(size){
+      // Lock width to the designed layout, but allow the user to drag taller.
+      // Height floor = input-slot area + the actual content height so the
+      // Generate/Stop row can never be clipped below the node's bottom edge.
       const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);
       const n=(this.inputs||[]).length;
-      this.size=[NODE_W,NODE_H+n*slotH];
+      const minH=n*slotH+NODE_H;
+      const s=size||this.size;
+      s[0]=NODE_W;
+      if(s[1]<minH) s[1]=minH;
+      this.size[0]=s[0];
+      this.size[1]=s[1];
+      // Inner UI box refits to the new widget height (see _fkFitUi).
+      if(this._fkFitUi) this._fkFitUi();
     };
     nodeType.prototype.onDrawConnections=function(){};
     nodeType.prototype.getSlotMenuOptions=function(){return[];};
@@ -563,6 +584,9 @@ app.registerExtension({
           promptEdit:   saved.promptEdit!==undefined?saved.promptEdit:(saved.pill==="edit"?saved.prompt||"":""),
           promptPaint:  saved.promptPaint!==undefined?saved.promptPaint:(saved.pill==="inpaint"?saved.prompt||"":""),
           promptFs:     saved.promptFs!==undefined?saved.promptFs:(saved.pill==="faceswap"?saved.prompt||"":""),
+          promptIdeo:   saved.promptIdeo!==undefined?saved.promptIdeo:(saved.pill==="ideogram4"?saved.prompt||"":""),
+          ideoQuality:  saved.ideoQuality||"Default (20)",
+          ideoImage:    saved.ideoImage||null,   // IDEO4: optional reference image (gemma4 vision → JSON)
           // LoRAs
           userLoras:    saved.userLoras||[{name:"",strength:1.0},{name:"",strength:1.0},{name:"",strength:1.0}],
           // Generation state
@@ -599,6 +623,7 @@ app.registerExtension({
           prompt:S.prompt, promptT2i:S.promptT2i, promptEdit:S.promptEdit,
           promptPaint:S.promptPaint, promptFs:S.promptFs, promptI2i:S.promptI2i,
           i2iImage:S.i2iImage, i2iDenoise:S.i2iDenoise, i2iResizeLonger:S.i2iResizeLonger,
+          promptIdeo:S.promptIdeo, ideoQuality:S.ideoQuality, ideoImage:S.ideoImage,
           userLoras:S.userLoras, soundEnabled, extLoaders:S.extLoaders,
         });
       };
@@ -778,6 +803,26 @@ app.registerExtension({
         gap:"10px",boxSizing:"border-box",width:"100%",
         height:_uiH+"px"});
 
+      // Fit the inner UI box to the REAL widget height instead of a fixed _uiH.
+      // The fixed _uiH didn't account for the input-slot area (model/clip/vae),
+      // which pushed the Generate/Stop row below the node's bottom edge.
+      let _fkRO=null,_fkWrap=null;
+      const _fkFitUi=()=>{
+        const wrap=root.parentElement;
+        if(!wrap) return;
+        const apply=()=>{
+          const h=wrap.clientHeight;
+          if(h>0){ scrollEl.style.height=h+"px"; pad.style.height=h+"px"; }
+        };
+        apply();
+        if(typeof ResizeObserver!=="undefined"&&_fkWrap!==wrap){
+          if(_fkRO) _fkRO.disconnect();
+          _fkRO=new ResizeObserver(apply);
+          _fkRO.observe(wrap);
+          _fkWrap=wrap;
+        }
+      };
+
       // ── SETTINGS OVERLAY ──────────────────────────────────────────────────
       const settingsOverlay=mk("div",{
         position:"absolute",inset:"0",background:"#0a0a0a",
@@ -951,14 +996,17 @@ app.registerExtension({
           const n=(node.inputs||[]).length;
           node.size=[NODE_W, NODE_H+n*_slotH];
           node.setDirtyCanvas(true,true);
+          if(node._fkFitUi) requestAnimationFrame(()=>node._fkFitUi());
         } else {
           if(node.inputs&&node.inputs.length>0){
             for(let i=node.inputs.length-1;i>=0;i--){
               if(_extInputNames.includes(node.inputs[i].name)) node.removeInput(i);
             }
           }
-          node.size=[NODE_W, NODE_H];
+          const n=(node.inputs||[]).length;
+          node.size=[NODE_W, NODE_H+n*_slotH];
           node.setDirtyCanvas(true,true);
+          if(node._fkFitUi) requestAnimationFrame(()=>node._fkFitUi());
         }
       };
 
@@ -1272,6 +1320,7 @@ app.registerExtension({
         root.style.transform="";root.style.transformOrigin="";root.style.margin="";
         root.style.top="";root.style.left="";
         scrollEl.style.height=_uiH+"px";
+        requestAnimationFrame(_fkFitUi);
         if(_fsNodeOverlay._scWrap) _fsNodeOverlay._scWrap.remove();
         _fsNodeOverlay._scWrap=null;
         _fsNodeOverlay.style.display="none";
@@ -1294,11 +1343,12 @@ app.registerExtension({
       const pillEdit    =Pill("EDIT",    activePill==="edit",     ()=>setPill("edit"));
       const pillInpaint =Pill("PAINT",   activePill==="inpaint",  ()=>setPill("inpaint"));
       const pillFaceswap=Pill("FACESWAP",activePill==="faceswap", ()=>setPill("faceswap"));
-      topBarLeft.append(pillT2I,pillI2I,pillEdit,pillInpaint,pillFaceswap);
+      const pillIdeo    =Pill("IDEO4",   activePill==="ideogram4",()=>setPill("ideogram4"));
+      topBarLeft.append(pillT2I,pillI2I,pillEdit,pillInpaint,pillFaceswap,pillIdeo);
 
       let _promptTARef=null; // set after promptTA is created
 
-      const _pillPromptKey=(p)=>p==="t2i"?"promptT2i":p==="edit"?"promptEdit":p==="inpaint"?"promptPaint":p==="i2i"?"promptI2i":"promptFs";
+      const _pillPromptKey=(p)=>p==="t2i"?"promptT2i":p==="edit"?"promptEdit":p==="inpaint"?"promptPaint":p==="i2i"?"promptI2i":p==="ideogram4"?"promptIdeo":"promptFs";
 
       function setPill(p){
         // Save current prompt to old pill's slot before switching
@@ -1315,13 +1365,14 @@ app.registerExtension({
         S.prompt=S[_pillPromptKey(p)];
         if(_promptTARef){ _promptTARef.value=S.prompt; if(typeof _promptOvTA!=="undefined"&&_promptOvTA) _promptOvTA.value=S.prompt; }
         persist();
-        [pillT2I,pillI2I,pillEdit,pillInpaint,pillFaceswap].forEach(b=>{
+        [pillT2I,pillI2I,pillEdit,pillInpaint,pillFaceswap,pillIdeo].forEach(b=>{
           const isActive=
             (b===pillT2I&&p==="t2i")||
             (b===pillI2I&&p==="i2i")||
             (b===pillEdit&&p==="edit")||
             (b===pillInpaint&&p==="inpaint")||
-            (b===pillFaceswap&&p==="faceswap");
+            (b===pillFaceswap&&p==="faceswap")||
+            (b===pillIdeo&&p==="ideogram4");
           b.style.background=isActive?LIME:C.bg2;
           b.style.color=isActive?"#111":C.text;
           b.style.borderColor=isActive?LIME:C.border;
@@ -5798,7 +5849,35 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
       if(S.fsTarget) _fsTargetSlot._restorePreview(S.fsTarget);
       if(S.fsSource) _fsSourceSlot._restorePreview(S.fsSource);
 
-      leftPanel.append(i2iPanel,editPanel,inpaintPanel,faceswapPanel,resSect,advPanel,seedRow,_seedLockedWarn,genRow);
+      // ── Ideogram4 reference image (only visible in IDEO4 mode) ───────────
+      // Optional. When set, the image is fed to the DenoLocalLLMRefiner's vision
+      // input; gemma4 describes it into the Ideogram4 JSON, which then drives the
+      // text-to-image gen. No native Ideogram4 img2img exists — this is image→prompt.
+      const ideoImgPanel=mk("div",{display:"none",flexDirection:"column",gap:"4px"});
+      const _ideoImgLabelRow=mk("div",{display:"flex",alignItems:"center",gap:"6px"});
+      _ideoImgLabelRow.appendChild(cap("Reference Image"));
+      ideoImgPanel.appendChild(_ideoImgLabelRow);
+      const ideoImgSlotCard=mk("div",{display:"flex",flexDirection:"column",gap:"3px",alignItems:"center"});
+      const ideoImgSlot=ImgSlot(true,(name)=>{
+        S.ideoImage=name||null;
+        if(name){ ideoImgSlot.el.style.borderColor=""; }
+        persist();
+      });
+      const ideoImgHint=mk("div",{fontSize:"8px",color:C.muted,textAlign:"center",lineHeight:"1.4",maxWidth:"96px"});
+      tx(ideoImgHint,"gemma4 describes it into the prompt");
+      ideoImgSlotCard.append(ideoImgSlot.el,ideoImgHint);
+      ideoImgPanel.appendChild(ideoImgSlotCard);
+      if(S.ideoImage) ideoImgSlot._restorePreview(S.ideoImage);
+
+      // ── Ideogram4 Quality selector (only visible in IDEO4 mode) ──────────
+      const ideoQualitySect=mk("div",{display:"none",flexDirection:"column",gap:"4px"});
+      const _ideoQLabelRow=mk("div",{display:"flex",alignItems:"center",gap:"6px"});
+      _ideoQLabelRow.appendChild(cap("Ideogram Quality"));
+      ideoQualitySect.appendChild(_ideoQLabelRow);
+      const ideoQualityDD=DD(Object.keys(IDEO_QUALITY),S.ideoQuality,val=>{ S.ideoQuality=val; persist(); });
+      ideoQualitySect.appendChild(ideoQualityDD.el);
+
+      leftPanel.append(i2iPanel,editPanel,inpaintPanel,faceswapPanel,resSect,ideoImgPanel,ideoQualitySect,advPanel,seedRow,_seedLockedWarn,genRow);
 
       // ── RIGHT PANEL — Preview area fills available height ──
       const rightPanel=mk("div",{flex:"1",minWidth:"0",display:"flex",flexDirection:"column",overflow:"hidden"});
@@ -7429,6 +7508,7 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
         else if(isOutpaintMode) wfUrl="/flux_klein/workflow_outpaint";
         else if(isFaceswapMode) wfUrl="/flux_klein/workflow_faceswap";
         else if(isI2IMode) wfUrl="/flux_klein/workflow_i2i";
+        else if(activePill==="ideogram4") wfUrl="/flux_klein/workflow_ideogram4";
         else wfUrl="/flux_klein/workflow_t2i";
 
         let wfData;
@@ -7513,8 +7593,45 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
           return prev;
         };
 
+        // ── IDEOGRAM4 workflow patching ─────────────────────────────────────
+        // Models are hardcoded in ideogram4_workflow.json. The plain prompt is
+        // fed to DenoLocalLLMRefiner (gemma4) which emits the Ideogram JSON that
+        // drives CLIPTextEncode. Size drives both the latent and the scheduler.
+        if(activePill==="ideogram4"){
+          const idW=getW()||1024, idH=getH()||1024;
+          set("ID4:refiner","prompt", _effectivePrompt);
+          // Optional reference image → refiner's vision input. No native Ideogram4
+          // img2img exists, so this is image→prompt: gemma4 sees the image and
+          // compiles it into the Ideogram4 JSON. Wire a LoadImage node dynamically
+          // and steer the refiner prompt so it actually describes the image.
+          if(S.ideoImage){
+            prompt["ID4:loadimage"]={
+              inputs:{image:S.ideoImage},
+              class_type:"LoadImage",
+              _meta:{title:"IDEO4 Reference Image"},
+            };
+            prompt["ID4:refiner"].inputs.image=["ID4:loadimage",0];
+            const _idTxt=(_effectivePrompt||"").trim();
+            set("ID4:refiner","prompt", _idTxt
+              ? `Use the attached reference image as the basis for the scene. Recreate its subject, composition, style, lighting and colors faithfully, then apply these changes/additions: ${_idTxt}`
+              : `Describe the attached reference image in vivid detail and compile it into the JSON. Recreate its subject, composition, framing, art style, lighting and color palette as faithfully as possible.`);
+          }
+          set("ID4:latent","width", idW); set("ID4:latent","height", idH);
+          set("ID4:sched","width", idW); set("ID4:sched","height", idH);
+          // Quality preset drives the Ideogram4 scheduler (steps/mu/std). This
+          // deliberately ignores the flux-klein advanced steps (default 4), which
+          // would under-denoise Ideogram4 into a grey image.
+          const _idq=IDEO_QUALITY[S.ideoQuality]||IDEO_QUALITY["Default (20)"];
+          set("ID4:sched","steps", _idq.steps);
+          set("ID4:sched","mu", _idq.mu);
+          set("ID4:sched","std", _idq.std);
+          const idSeed=S.randomizeSeed?Math.floor(Math.random()*999999999999):S.seed;
+          if(S.randomizeSeed){S.seed=idSeed;seedInp.setVal(idSeed);_advSeedInp.setVal(idSeed);_advSeedRefresh();persist();}
+          set("ID4:noise","noise_seed", idSeed);
+          set("ID4:save","filename_prefix","one-node-flux-2-klein/ideo4");
+
         // ── INPAINT workflow patching ───────────────────────────────────────
-        if(isInpaintMode){
+        } else if(isInpaintMode){
           const WFI={
             model:"FKI:194", kv:"FKI:216", textEnc:"FKI:195", vae:"FKI:196",
             promptPos:"FKI:6", promptNeg:"FKI:190",
@@ -7862,6 +7979,8 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
         inpaintPanel.style.display=activePill==="inpaint"?"flex":"none";
         faceswapPanel.style.display=activePill==="faceswap"?"flex":"none";
         resSect.style.display=(activePill==="inpaint"||activePill==="faceswap"||activePill==="i2i")?"none":"flex";
+        ideoQualitySect.style.display=activePill==="ideogram4"?"flex":"none";
+        ideoImgPanel.style.display=activePill==="ideogram4"?"flex":"none";
         updateSizeControls();
       }
 
@@ -9048,11 +9167,15 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
 
 
       const _slotHInit=(self.inputs||[]).length*(LiteGraph.NODE_SLOT_HEIGHT||20);
+      this._fkRoot=root;
+      this._fkFitUi=_fkFitUi;
       this.addDOMWidget("fk_ui","div",root,{
         getValue(){return null;},setValue(){},serialize:false,
         computeSize(){const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
       });
       this.setSize([NODE_W,NODE_H+_slotHInit]);
+      // After first layout, fit the inner UI box to the real widget height.
+      requestAnimationFrame(()=>{ try{ _fkFitUi(); this.setDirtyCanvas(true,true); }catch(e){} });
 
       // Nodes 2.0: hide the auto-injected node-type name badge rendered in the node footer.
       // The badge has class "bg-node-component-surface" (Tailwind) and contains the node type string.
@@ -9079,7 +9202,7 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
       if(!window.__fluxklein_nodes) window.__fluxklein_nodes={};
       window.__fluxklein_nodes[this.id]={
         root,S,
-        fns:{showFinal,showPreview,resetBtn,setStage,showError,clearError,getPromptId:()=>_activePromptId},
+        fns:{showFinal,showPreview,resetBtn,setStage,showError,clearError,getPromptId:()=>_activePromptId,fitUi:_fkFitUi},
       };
       _activeS=S;
       _activeShowFinal=showFinal;
