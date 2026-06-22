@@ -1,6 +1,36 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 
+// ── ComfyUI compatibility shim ────────────────────────────────────────────────
+// Single point of contact for every ComfyUI/LiteGraph surface this node depends on.
+// If a ComfyUI update breaks the node, fix it HERE — see COMPAT.md for the surface list.
+const FK_COMPAT = {
+  get hasLiteGraph(){ return typeof globalThis.LiteGraph !== "undefined"; },
+  slotH(){ return (globalThis.LiteGraph && globalThis.LiteGraph.NODE_SLOT_HEIGHT) || 20; },
+  titleH(){ return (globalThis.LiteGraph && globalThis.LiteGraph.NODE_TITLE_HEIGHT) || 30; },
+  // addDOMWidget(node, name, type, el, opts) — feature-detected + guarded.
+  // Returns the widget, or null if ComfyUI no longer supports it (caller can fall back).
+  addDOMWidget(node, name, type, el, opts){
+    if(!node || typeof node.addDOMWidget !== "function"){
+      console.error("[FluxKlein] node.addDOMWidget unavailable — ComfyUI frontend API changed?");
+      return null;
+    }
+    try{ return node.addDOMWidget(name, type, el, opts); }
+    catch(e){ console.error("[FluxKlein] addDOMWidget failed:", e); return null; }
+  },
+  // Render a minimal placeholder so a broken build leaves a visible, explained node
+  // instead of a blank/dead one.
+  renderFallback(node, msg){
+    try{
+      const el=document.createElement("div");
+      el.style.cssText="padding:14px;font:13px/1.5 monospace;color:#ff6767;background:#0b0b0b;border:1px solid #2a2a2a;border-radius:8px;white-space:pre-wrap;";
+      el.textContent="⚠ FluxKlein UI failed to load.\n"+(msg||"")+"\n\nLikely a ComfyUI update — see console & COMPAT.md.";
+      this.addDOMWidget(node,"fk_ui_error","div",el,{serialize:false,computeSize(){return[440,110];}});
+      if(typeof node.setSize==="function") node.setSize([460,140]);
+    }catch(e){ console.error("[FluxKlein] fallback render failed:",e); }
+  },
+};
+
 const LIME = "#f0ff41";
 const C = {
   lime:LIME, bg0:"#0b0b0b", bg1:"#111111", bg2:"#181818",
@@ -474,9 +504,11 @@ app.registerExtension({
   name:"FluxKleinPlayground.v1",
   async beforeRegisterNodeDef(nodeType,nodeData){
     if(nodeData.name!=="FluxKleinOneNode") return;
+    try{
 
 
     nodeType.prototype.onNodeCreated=function(){
+     try{
       this.color=C.bg0;this.bgcolor=C.bg0;this.resizable=false;
       this.outputs=[];
       if(this.widgets)this.widgets=[];
@@ -492,9 +524,9 @@ app.registerExtension({
         _activeShowError=cached.fns.showError;
         _activeSetStage=cached.fns.setStage;
         _activePromptIdRef=cached.fns.getPromptId;
-        this.addDOMWidget("fk_ui","div",cached.root,{
+        FK_COMPAT.addDOMWidget(this,"fk_ui","div",cached.root,{
           getValue(){return null;},setValue(){},serialize:false,
-          computeSize(){const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
+          computeSize(){const slotH=FK_COMPAT.slotH();const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
         });
         this.setSize([NODE_W,NODE_H]);
         requestAnimationFrame(()=>{
@@ -504,10 +536,11 @@ app.registerExtension({
         return;
       }
       this._buildUI();
+     }catch(e){ console.error("[FluxKlein] onNodeCreated failed:",e); FK_COMPAT.renderFallback(this,String((e&&e.message)||e)); }
     };
 
     nodeType.prototype.onResize=function(){
-      const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);
+      const slotH=FK_COMPAT.slotH();
       const n=(this.inputs||[]).length;
       this.size=[NODE_W,NODE_H+n*slotH];
     };
@@ -759,7 +792,7 @@ app.registerExtension({
         }
       });
 
-      const titleH=(typeof LiteGraph!=="undefined"&&LiteGraph.NODE_TITLE_HEIGHT)||30;
+      const titleH=FK_COMPAT.titleH();
       const _uiH=NODE_H-titleH-4;
       const scrollEl=mk("div",{
         width:"100%",height:_uiH+"px",
@@ -931,7 +964,7 @@ app.registerExtension({
       const soundToggle=Toggle("Notification sound on complete",soundEnabled,v=>{soundEnabled=v;persist();});
       const advUIToggle=Toggle("Advanced control (steps, CFG, sampler…)",S.advancedUI,v=>{S.advancedUI=v;persist();_advRefresh();},"#6450b4");
 
-      const _slotH=LiteGraph.NODE_SLOT_HEIGHT||20;
+      const _slotH=FK_COMPAT.slotH();
       const _extInputNames=["model","clip","vae"];
       const _extInputColors=["#b39ddb","#80cbc4","#ef9a9a"];
 
@@ -9066,10 +9099,10 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
 
 
 
-      const _slotHInit=(self.inputs||[]).length*(LiteGraph.NODE_SLOT_HEIGHT||20);
-      this.addDOMWidget("fk_ui","div",root,{
+      const _slotHInit=(self.inputs||[]).length*FK_COMPAT.slotH();
+      FK_COMPAT.addDOMWidget(this,"fk_ui","div",root,{
         getValue(){return null;},setValue(){},serialize:false,
-        computeSize(){const slotH=(LiteGraph.NODE_SLOT_HEIGHT||20);const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
+        computeSize(){const slotH=FK_COMPAT.slotH();const n=(self.inputs||[]).length;return[NODE_W,NODE_H+n*slotH];},
       });
       this.setSize([NODE_W,NODE_H+_slotHInit]);
 
@@ -9108,5 +9141,6 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
       _activeShowError=showError;
       _activePromptIdRef=()=>_activePromptId;
     };
+    }catch(e){ console.error("[FluxKlein] beforeRegisterNodeDef failed:",e); }
   },
 });
