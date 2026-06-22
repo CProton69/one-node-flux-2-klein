@@ -7700,6 +7700,14 @@ width:"34px",background:C.bg2,border:`1px solid ${C.border}`,borderRadius:"4px",
         if(activePill==="ideogram4"){
           const idW=getW()||1024, idH=getH()||1024;
           set("ID4:refiner","prompt", _effectivePrompt);
+          // Apply user-selected LoRAs to the Ideogram4 conditional model
+          // (ID4:unet → LoRA chain → ID4:cfgover). Mirrors the other pills'
+          // _applyLoRAs usage; no-op when no LoRAs are selected. The uncond
+          // model (ID4:unet_uncond) intentionally stays base.
+          set("ID4:cfgover","model", _applyLoRAs(["ID4:unet",0],"ID4UL:"));
+          // Drive the Ideogram4 sampler from the UI dropdown (template hardcoded
+          // it to euler). Mirrors the flux branch; falls back to euler if unset.
+          set("ID4:samplersel","sampler_name", S.sampler||"euler");
           // Optional reference image(s) → refiner's vision input. No native Ideogram4
           // img2img exists, so this is image→prompt: gemma4 sees the image and compiles
           // it into the Ideogram4 JSON. The refiner reads only ONE image, so multiple

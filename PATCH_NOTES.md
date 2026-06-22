@@ -1,5 +1,17 @@
 # Patch Notes
 
+## 2026-06-22 — IDEO4 pill: apply user LoRAs
+
+The Ideogram4 pill never injected user LoRAs (unlike t2i/i2i/inpaint/outpaint/faceswap),
+so a selected LoRA was silently ignored. Now the ideogram4 submit branch routes the
+conditional model through `_applyLoRAs`: `ID4:unet → LoraLoaderModelOnly chain → ID4:cfgover`.
+No-op when no LoRAs are selected; the unconditional model (`ID4:unet_uncond`) stays base.
+LoRA must be trained for the Ideogram4 architecture (e.g. ai-toolkit ideogram4 trainer).
+
+Also wired the IDEO4 sampler to the UI dropdown: the branch now sets
+`ID4:samplersel.sampler_name` from `S.sampler` (was hardcoded to `euler` in the
+template), so the node's sampler picker affects Ideogram4 generations.
+
 ## 2026-06-22 — ComfyUI update-hardening
 
 Make the node resilient to ComfyUI updates that change the frontend/backend surfaces it
