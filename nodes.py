@@ -832,6 +832,6 @@ class FluxKleinOneNode:
 
 
 NODE_CLASS_MAPPINGS = {"FluxKleinOneNode": FluxKleinOneNode}
-NODE_DISPLAY_NAME_MAPPINGS = {"FluxKleinOneNode": "One Node · FLUX.2 [klein]"}
+NODE_DISPLAY_NAME_MAPPINGS = {"FluxKleinOneNode": "One Node · FLUX.2 [klein]+[ideogram4]"}
 
 _migrate_meta_sidecars()
